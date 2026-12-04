@@ -1,8 +1,63 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { bookingApi } from "../bookingApi.js";
+import BookingCalendar from "./BookingCalendar.jsx";
+import LegacyContactForm from "./LegacyContactForm.jsx";
+import "../booking-calendar.css";
+
+const services = [
+  "Multi-course plated dinner", "Family-style gathering", "Romantic date night",
+  "Corporate / executive dining", "Vacation rental / Airbnb dinner", "Brunch or breakfast experience",
+  "In-home meal prep", "Postpartum meal support",
+];
 
 export default function ContactForm() {
-  const [isSending, setIsSending] = useState(false);
+  return import.meta.env.VITE_BOOKING_WIDGET_ENABLED === "true" ? <CalendarContactForm /> : <LegacyContactForm />;
+}
+
+function CalendarContactForm() {
+  const [availability, setAvailability] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const requestId = useRef(null);
+
+  async function refresh() {
+    setLoadError("");
+    try {
+      setAvailability(await bookingApi("availability"));
+    } catch {
+      setLoadError("The calendar is temporarily unavailable.");
+    }
+  }
+
+  useEffect(() => { void refresh(); }, []);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (sending) return;
+    if (selected === null) {
+      setError("Choose a preferred date or select Flexible dates.");
+      return;
+    }
+    setError("");
+    setSending(true);
+    requestId.current ??= crypto.randomUUID();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    try {
+      await bookingApi("inquire", { ...values, id: requestId.current, date: selected });
+      window.location.assign("/success.html");
+    } catch (failure) {
+      setError(failure.message);
+      if (failure.status === 409) {
+        setSelected(null);
+        await refresh();
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <section className="contact-section section-wrap" id="contact">
       <div className="contact-copy">
@@ -38,110 +93,43 @@ export default function ContactForm() {
         </div>
       </div>
 
-      <form
-        name="private-dining-inquiry"
-        method="POST"
-        data-netlify="true"
-        netlify-honeypot="bot-field"
-        className="contact-form"
-       onSubmit={async (e) => {
-  e.preventDefault();
-  if (isSending) return;
-  setError("");
-  setIsSending(true);
-
-  const form = e.currentTarget;
-  const formData = new FormData(form);
-
-  try {
-    const response = await fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(formData).toString(),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Form submission failed: ${response.status}`);
-    }
-
-    window.location.href = "/success.html";
-  } catch (error) {
-    setError("Your inquiry could not be sent. Please try again, call 540-310-8358, or email booking@thehostingtableco.com.");
-    setIsSending(false);
-  }
-}}
-      >
-        <input type="hidden" name="form-name" value="private-dining-inquiry" />
-
-        <p className="hidden-field" hidden>
-          <label>
-            Do not fill this out: <input name="bot-field" tabIndex={-1} autoComplete="off" />
-          </label>
-        </p>
-
-        <div className="form-grid">
-          <label>
-            Name
-            <input type="text" name="name" placeholder="Your name" autoComplete="name" required />
-          </label>
-
-          <label>
-            Email
-            <input type="email" name="email" placeholder="you@example.com" autoComplete="email" required />
-          </label>
-
-          <label>
-            Phone
-            <input type="tel" name="phone" placeholder="Your phone number" autoComplete="tel" />
-          </label>
-
-          <label>
-            Event Date
-            <input type="date" name="event-date" />
-          </label>
-
-          <label>
-            Guest Count
-            <input type="number" name="guest-count" min="1" placeholder="Number of guests" />
-          </label>
-
-          <label>
-            Location
-            <input type="text" name="location" placeholder="City or ZIP code" />
-          </label>
-        </div>
-
-        <label>
-          Dining Style
-          <select name="dining-style" defaultValue="">
-            <option value="" disabled>Select one</option>
-            <option>Multi-course plated dinner</option>
-            <option>Family-style gathering</option>
-            <option>Romantic date night</option>
-            <option>Corporate / executive dining</option>
-            <option>Vacation rental / Airbnb dinner</option>
-            <option>Brunch or breakfast experience</option>
-            <option>In-home meal prep</option>
-            <option>Postpartum meal support</option>
-          </select>
-        </label>
-
-        <label>
-          Message
-          <textarea
-            name="message"
-            rows="6"
-            placeholder="Tell me about the occasion, city, venue or rental property, favorite cuisines, allergies, budget per person, timing, and anything else I should know."
-            required
-          ></textarea>
-        </label>
-
-        <p>Your date is reserved with a 50% deposit after the menu and quote are confirmed.</p>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit" disabled={isSending} aria-busy={isSending}>
-          {isSending ? "Sending…" : "Send My Inquiry"}
-        </button>
-      </form>
+      <div className="contact-form">
+        {loadError ? <>
+          <p role="alert">{loadError} You can still reach Jimmy by phone or email.</p>
+          <button type="button" onClick={refresh}>Try the calendar again</button>
+        </> : !availability ? <p role="status">Loading availability…</p> :
+          !availability.active ? <p>For availability and inquiries, please call, text or email Jimmy.</p> :
+          <form onSubmit={submit}>
+            <BookingCalendar availability={availability} selected={selected} onSelect={setSelected} />
+            <div className="hidden-field" hidden>
+              <label>Website<input name="website" tabIndex={-1} autoComplete="off" /></label>
+            </div>
+            <div className="form-grid">
+              <label>Name<input name="name" autoComplete="name" maxLength={150} required /></label>
+              <label>Email<input type="email" name="email" autoComplete="email" maxLength={200} required /></label>
+              <label>Phone (optional)<input type="tel" name="phone" autoComplete="tel" maxLength={60} /></label>
+              <label>Guest count<input type="number" name="guests" min="1" max="999" required /></label>
+              <label>Event city or ZIP code<input name="location" maxLength={350} required /></label>
+              <label>Preferred start time (optional)<input type="time" name="time" /></label>
+              <label>Service
+                <select name="service" defaultValue="" required>
+                  <option value="" disabled>Choose a service</option>
+                  {services.map(service => <option key={service}>{service}</option>)}
+                </select>
+              </label>
+              <label>Budget (optional)<input name="budget" maxLength={100} placeholder="Total or per guest" /></label>
+            </div>
+            <label>Tell me about your event (optional)
+              <textarea name="message" rows="4" maxLength={3000}
+                placeholder="Occasion, menu ideas, dietary needs or other dates that work" />
+            </label>
+            <p>Jimmy will confirm availability and send a quote. A 50% deposit reserves your date.</p>
+            {error && <p role="alert">{error}</p>}
+            <button type="submit" disabled={sending} aria-busy={sending}>
+              {sending ? "Sending…" : "Send my inquiry"}
+            </button>
+          </form>}
+      </div>
     </section>
   );
 }
