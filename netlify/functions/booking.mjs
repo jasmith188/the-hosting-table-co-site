@@ -53,7 +53,7 @@ function createStore() {
   endpoint.searchParams.set("id", "eq.1");
   endpoint.searchParams.set("select", "revision,state");
   const headers = { apikey: key, "Content-Type": "application/json" };
-  if (key.startsWith("eyJ")) headers.Authorization = "Bearer " + key;
+  headers.Authorization = "Bearer " + key;
 
   async function query(target, options) {
     const response = await fetch(target, { ...options, signal: AbortSignal.timeout(8000) });
